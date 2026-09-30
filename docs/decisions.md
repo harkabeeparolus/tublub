@@ -1158,3 +1158,34 @@ talks Unicode to a Windows console, and forcing UTF-8 onto a terminal set to
 something else would garble it. The stdout gate reads `stdout.isatty()` on the
 injected stream, as the binary-to-TTY check beside it already does. No BOM is
 written: it would help Excel open the CSV but leak into every other consumer.
+
+### 035. A csv dialect is forwarded together with its own delimiter
+*2026-09-30 · Accepted*
+
+**Context.** `--dialect excel-tab` did nothing. Tablib's csv `import_set` and
+`export_stream_set` both run `kwargs.setdefault("delimiter", ",")` before
+calling `csv.reader`/`csv.writer`, and the csv module lets an explicit
+`delimiter=` override the dialect's own — so the dialect's delimiter never
+reached the parser or the writer. The other two stdlib dialects, `excel` and
+`unix`, use a comma anyway, which is why the flag appeared to work (the
+`unix` save test passed) and why `docs/TODO.md` recorded the bug as
+load-only.
+
+**Decision.** `filter_args` forwards a `dialect` kwarg together with that
+dialect's delimiter (`csv.get_dialect(name).delimiter`) unless the user gave
+one explicitly, in both phases. `-d` keeps beating the dialect's delimiter.
+Nothing else changes: the flag surface, the manual's "input and output
+dialect" wording, and the error paths (argparse `choices` already rejects
+unknown names; a library caller passing one gets the same `csv.Error` from
+`get_dialect` that `csv.reader` would have raised) are all as before.
+
+**Why.** For the csv module, `dialect="excel-tab", delimiter="\t"` is exactly
+`dialect="excel-tab"`, so the fix is faithful for every dialect and stays
+harmless if tablib ever stops filling in the default. The two alternatives
+the TODO listed were rejected: scoping `dialect` to `save_args` would falsify
+the manual and still leave `excel-tab` broken on save, and waiting for an
+upstream tablib fix leaves users with a documented flag that does nothing.
+`filter_args` is the single chokepoint every load and save call site goes
+through, so the library helpers are fixed along with the CLI (a
+`load_dataset_file(p, extra_args={"dialect": ...})` caller gets the same
+behaviour) — one place, no format conditionals in the loaders.

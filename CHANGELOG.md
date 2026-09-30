@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `--list-formats` does, instead of as a Python tuple.
 * `--dialect` has always accepted `excel-tab` as well; the help text and
   manual now say so.
+* `--dialect excel-tab` now actually reads and writes tab-separated CSV. The
+  dialect's delimiter was silently overridden by the comma default, on both
+  load and save, so the flag only appeared to work with dialects that use a
+  comma anyway. An explicit `-d` still takes precedence over the dialect.
 
 ## [0.8.1] - 2026-08-08
 

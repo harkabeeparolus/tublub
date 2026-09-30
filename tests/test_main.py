@@ -238,6 +238,19 @@ def test_load_csv_with_quotechar(tmp_path):
     assert ds[0] == ("Alice", "x, y")
 
 
+def test_load_csv_with_dialect(sample_tsv, capsys):
+    """The dialect's delimiter must reach the reader, not just its name.
+
+    A .tsv file read as csv under excel-tab keeps the extension/content
+    mismatch warning quiet, and a JSON output keeps the save phase out of
+    the picture.
+    """
+    rc = cli(["-f", "csv", "--dialect", "excel-tab", "-t", "json", str(sample_tsv)])
+    assert rc == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert rows[0] == {"name": "Alice", "age": "30", "city": "Stockholm"}
+
+
 def test_load_csv_no_extension(tmp_path):
     """CSV file without extension should be detected via text-mode fallback."""
     p = tmp_path / "data"
@@ -382,6 +395,13 @@ def test_csv_save_options_reach_the_writer(sample_json, capsys):
     rc = cli(["--dialect", "unix", "-d", ";", "-q", "'", "-t", "csv", str(sample_json)])
     assert rc == 0
     assert capsys.readouterr().out.splitlines()[0] == "'name';'age';'city'"
+
+
+def test_csv_save_dialect_delimiter_reaches_the_writer(sample_json, capsys):
+    """excel-tab is the one stdlib dialect whose delimiter is not a comma."""
+    rc = cli(["--dialect", "excel-tab", "-t", "csv", str(sample_json)])
+    assert rc == 0
+    assert capsys.readouterr().out.splitlines()[0] == "name\tage\tcity"
 
 
 # --- parse_command_line ---

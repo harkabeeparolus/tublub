@@ -1164,12 +1164,22 @@ def filter_args(
     """Select keyword arguments allowed for the given format and phase.
 
     Phase is "load" or "save".
+
+    A csv dialect is forwarded together with its own delimiter unless one
+    was given explicitly. Tablib fills in a comma before handing the kwargs
+    to the csv module, and there an explicit delimiter beats the dialect's,
+    so a dialect alone could never change how fields are split — when
+    reading or when writing. Spelling the dialect's delimiter out is a no-op
+    for the csv module, so this is exact for every dialect.
     """
     if file_format is None:
         return {}
     cfg = FORMATS.get(file_format, _DEFAULT_FMT)
     allowed = cfg.load_args if phase == "load" else cfg.save_args
-    return {k: v for k, v in user_args.items() if k in allowed and v is not None}
+    kwargs = {k: v for k, v in user_args.items() if k in allowed and v is not None}
+    if "dialect" in kwargs:
+        kwargs.setdefault("delimiter", csv.get_dialect(kwargs["dialect"]).delimiter)
+    return kwargs
 
 
 @functools.cache

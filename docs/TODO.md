@@ -96,8 +96,9 @@ by the book round-trip plus existing binary-path coverage, and the doc claims
 are specifically multi-sheet), cli-level and single-sheet `--no-xlsx-optimize`
 variants (parse level already covered; no additional failure mode), and a
 dedicated exit-0 test (`rc == 0` is asserted throughout). A `--dialect` *load*
-test turned out impossible — writing it revealed the flag is inert on load
-(now a quirks entry below) — so save-side coverage is all there is.
+test turned out impossible at the time — writing it revealed the flag was
+inert on load, fixed since with decision 035 — so only the save side was
+covered then.
 
 ## Small behavior and docs quirks
 
@@ -115,13 +116,11 @@ test turned out impossible — writing it revealed the flag is inert on load
   duplicate titles (an ambiguity error) are undocumented exceptions.
 - `CHANGELOG.md` declares Keep a Changelog but defines no link references,
   so every `[X.Y.Z]` heading renders as literal brackets.
-- `--dialect` is silently inert on csv *load* (found 2026-09-01 while closing
-  the test gaps): tablib's `import_set` calls
-  `kwargs.setdefault("delimiter", ",")` before `csv.reader(in_stream,
-  **kwargs)`, and an explicit `delimiter=` keyword overrides the dialect's
-  delimiter — so `--dialect excel-tab` still parses commas, and the only
-  other read-relevant stdlib dialect difference (`unix`'s QUOTE_ALL) affects
-  writing only. Save is unaffected (`unix` quoting demonstrably comes
-  through). Fixing means either passing the dialect's delimiter explicitly,
-  scoping `dialect` to `save_args` only, or an upstream tablib fix; the
-  manual currently says "input/output dialect".
+- **Upstream the csv `--dialect` fix to tablib.** Decision 035 works around
+  tablib's csv `import_set`/`export_stream_set` running
+  `kwargs.setdefault("delimiter", ",")` before `csv.reader`/`csv.writer`,
+  which lets the default beat any `dialect=` kwarg. The clean upstream fix is
+  to skip that default when a dialect is given (or drop it: the csv module
+  defaults to a comma anyway, and tsv could pass its tab as `delimiter=`).
+  Worth an issue or PR against tablib; tublub's explicit delimiter stays
+  correct and harmless whether or not it lands, so nothing here depends on it.
