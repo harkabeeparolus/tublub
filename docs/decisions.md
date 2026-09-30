@@ -1189,3 +1189,34 @@ upstream tablib fix leaves users with a documented flag that does nothing.
 through, so the library helpers are fixed along with the CLI (a
 `load_dataset_file(p, extra_args={"dialect": ...})` caller gets the same
 behaviour) — one place, no format conditionals in the loaders.
+
+---
+
+### 036. `load_args` mirrors Tablib's importer signature
+*2026-09-30 · Accepted*
+
+**Context.** `-H/--no-headers` was silently dropped for xlsx, xls and ods
+input: the `FORMATS` table listed no `headers` in their `load_args`, and
+`filter_args` drops an unlisted option without a word (002/005). Tablib's
+`import_set` has taken `headers=` for all three since before tublub's
+`>=3.2.1` floor (ods import arrived in 3.6.0 with it). The same table row
+also lost `--skip-lines` for ods, whose reader takes `skip_lines=` too. The
+`docs/TODO.md` audit entry asked whether to widen the table or document the
+flag as CSV/TSV-only.
+
+**Decision.** Widen the table: `headers` for xlsx/xls/ods and `skip_lines`
+for ods, so each row lists exactly the tublub options its Tablib reader
+accepts. The manual's per-format scoping follows the table. A test
+(`test_load_args_match_tablib_importer`) checks each spreadsheet row against
+`inspect.signature` of the reader in both directions — nothing dropped,
+nothing forwarded that the reader would reject. csv/tsv are exempt because
+their reader takes `**kwargs`, which says nothing.
+
+**Why.** Documenting the narrower scope was rejected: Tablib supports the
+option, and a header-less spreadsheet is exactly where a user reaches for
+`--no-headers`. The book readers take `headers=` but not `skip_lines=`, so
+`-H` works whole-book on a multi-sheet workbook without 032's probe, while
+`--skip-lines` keeps 032's multi-sheet error on ods exactly as on xlsx and
+xls. The signature test is an attempt-style check that keeps 002's static
+kwargs table from drifting from upstream — not a new capability matrix; 008
+is untouched.

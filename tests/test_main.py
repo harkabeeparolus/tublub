@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+import inspect
 import io
 import json
 import os
@@ -11,9 +12,12 @@ from pathlib import Path
 
 import pytest
 import tablib
+import tablib.formats
 
 from tublub import __version__
 from tublub.main import (
+    _LOAD_FLAGS,
+    FORMATS,
     XLSX_TITLE_LIMIT,
     MultiSheetUnsupportedError,
     TublubError,
@@ -1088,6 +1092,52 @@ def test_cli_sheet_selection_with_skip_lines_exits(multi_sheet_xlsx):
     with pytest.raises(SystemExit) as excinfo:
         cli(["-s", "1", "--skip-lines", "1", str(multi_sheet_xlsx)])
     assert "--skip-lines" in str(excinfo.value)
+
+
+# --- load options on spreadsheet input ---
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "xls", "ods"])
+def test_no_headers_spreadsheet_input(tmp_path, fmt, capsys):
+    """-H reaches the spreadsheet readers, not only the csv/tsv ones."""
+    data = tablib.Dataset()
+    data.append(["Alice", 30])
+    data.append(["Bob", 25])
+    p = tmp_path / f"data.{fmt}"
+    p.write_bytes(data.export(fmt))
+    assert cli(["-H", "-t", "json", str(p)]) == 0
+    assert json.loads(capsys.readouterr().out) == [["Alice", 30], ["Bob", 25]]
+
+
+def test_no_headers_multi_sheet_keeps_every_sheet(multi_sheet_xlsx):
+    """The book readers take headers=, so -H needs no single-sheet fallback."""
+    loaded = try_load_file(multi_sheet_xlsx, extra_args={"headers": False})
+    assert isinstance(loaded, tablib.Databook)
+    assert loaded.size == 2
+    for sheet in loaded.sheets():
+        assert sheet.headers is None
+        assert len(sheet) == 3
+
+
+def test_skip_lines_ods_single_sheet_still_loads(sample_data, tmp_path):
+    p = tmp_path / "data.ods"
+    p.write_bytes(sample_data.export("ods"))
+    loaded = try_load_file(p, extra_args={"skip_lines": 1})
+    assert isinstance(loaded, tablib.Dataset)
+    assert len(loaded) == 1
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "xls", "ods"])
+def test_load_args_match_tablib_importer(fmt):
+    """The load_args table must track the reader's signature, both ways.
+
+    filter_args drops unknown options silently, so a missing entry is
+    invisible to users. csv/tsv are not checked: their import_set takes
+    **kwargs, so the signature says nothing.
+    """
+    reader = tablib.formats.registry.get_format(fmt).import_set
+    accepted = inspect.signature(reader).parameters
+    assert FORMATS[fmt].load_args == {k for k in _LOAD_FLAGS if k in accepted}
 
 
 # --- parse_command_line: multi-input mode ---

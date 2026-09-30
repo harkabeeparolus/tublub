@@ -84,10 +84,12 @@ FORMATS: dict[str, FormatConfig] = {
         load_args=frozenset({"skip_lines", "headers"}),
         open_kwargs={"newline": ""},
     ),
-    "xlsx": FormatConfig(binary=True, load_args=frozenset({"skip_lines", "read_only"})),
-    "xls": FormatConfig(binary=True, load_args=frozenset({"skip_lines"})),
+    "xlsx": FormatConfig(
+        binary=True, load_args=frozenset({"skip_lines", "read_only", "headers"})
+    ),
+    "xls": FormatConfig(binary=True, load_args=frozenset({"skip_lines", "headers"})),
     "dbf": FormatConfig(binary=True),
-    "ods": FormatConfig(binary=True),
+    "ods": FormatConfig(binary=True, load_args=frozenset({"skip_lines", "headers"})),
     "cli": FormatConfig(save_args=frozenset({"tablefmt"})),
 }
 _DEFAULT_FMT = FormatConfig()
@@ -1496,13 +1498,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
         action="store_const",
         const=False,
         default=None,
-        help="CSV/TSV input data has no header row",
+        help="CSV/TSV/XLS/XLSX/ODS input data has no header row",
     )
     input_group.add_argument(
         "--skip-lines",
         type=int,
         metavar="LINES",
-        help="for CSV/TSV/XLS/XLSX input, skip lines at the top",
+        help="for CSV/TSV/XLS/XLSX/ODS input, skip lines at the top",
     )
     input_group.add_argument(
         "--no-xlsx-optimize",

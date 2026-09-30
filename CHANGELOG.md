@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   dialect's delimiter was silently overridden by the comma default, on both
   load and save, so the flag only appeared to work with dialects that use a
   comma anyway. An explicit `-d` still takes precedence over the dialect.
+* `-H`/`--no-headers` now applies to XLS, XLSX and ODS input, including every
+  sheet of a multi-sheet workbook. It was silently ignored there, so the first
+  data row became the column names.
+* `--skip-lines` now applies to ODS input, where it was silently ignored.
 
 ## [0.8.1] - 2026-08-08
 

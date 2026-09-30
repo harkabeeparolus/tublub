@@ -75,10 +75,11 @@ the formats the installed Tablib supports.
 ## Input options
 
 **-H**, **--no-headers**
-:   The CSV/TSV input data has no header row.
+:   The CSV/TSV/XLS/XLSX/ODS input data has no header row. On a multi-sheet
+    workbook this applies to every sheet.
 
 **--skip-lines** *LINES*
-:   For CSV/TSV/XLS/XLSX input, skip this many lines at the top. Not
+:   For CSV/TSV/XLS/XLSX/ODS input, skip this many lines at the top. Not
     supported when the input is a multi-sheet workbook — **tublub** reports
     an error rather than reading one sheet and dropping the rest. Convert a
     single sheet first, then skip lines on the result.

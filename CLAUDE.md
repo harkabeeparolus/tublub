@@ -112,6 +112,8 @@ CI and tooling-only changes (workflows, `Justfile`, type-checker config) are nei
   That is why `filter_args` fills in the dialect's delimiter (decision 035).
 - `export_book` for rst omits sheet titles (html keeps them) — book-export
   tests assert on sheet *data*, not titles.
+- xls and ods load integers back as floats (`30` becomes `30.0`); xlsx keeps
+  ints. Round-trip tests compare values (`30 == 30.0`), never rendered text.
 
 ## Ruff gotchas
 

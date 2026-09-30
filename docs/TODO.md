@@ -107,10 +107,6 @@ covered then.
   rule for range endpoints. Any tightening must keep `-s -1` erroring as
   index -1 (the guarantee 030 leans on), and `name:` already rescues titles
   shaped like these.
-- `-H/--no-headers` is silently dropped for xlsx/xls/ods input even though
-  tablib's `import_set` accepts `headers=` there. The manual scopes the
-  flag to CSV/TSV, so this is a capability question (widen `load_args`?)
-  rather than a doc bug — but the silent drop is invisible to users.
 - The manual's SHEET SELECTION text says indexed lines are selectable "by
   index or by title"; empty-titled sheets (reachable by index only) and
   duplicate titles (an ambiguity error) are undocumented exceptions.
