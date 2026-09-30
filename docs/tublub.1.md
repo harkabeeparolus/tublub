@@ -134,18 +134,21 @@ Three rules cover the whole surface.
     multiple sheets. **--all-sheets** is sugar for selecting everything.
 
 2.  You can select exactly what **-l**/**--list-sheets** shows. Indexed lines
-    (`[0] people  2 rows x 2 cols`) are selectable by index or by title. A
-    bare `N rows x M cols` line means the input has no sheet structure and
-    nothing to select — CSV, TSV and records-shaped JSON or YAML all look
-    like this.
+    (`[0] people  2 rows x 2 cols`) are selectable by index or by title, with
+    two exceptions: a sheet listed with an empty title can only be selected
+    by index, and a title that several sheets share is ambiguous — **tublub**
+    names the matching indices, so select by one of those. A bare
+    `N rows x M cols` line means the input has no sheet structure and nothing
+    to select — CSV, TSV and records-shaped JSON or YAML all look like this.
 
 3.  Commas are for index lists, repeated **-s** is for names, and `name:`
     forces a title. Index lists may include inclusive ranges: `-s 0,2`
     takes two indices, `-s 1-3` takes three, `-s 2-` runs from index 2
     through the last sheet, and a decreasing range like `4-2` is an error.
-    `-s people -s cities` takes two titles, and `-s name:2024` picks the
-    sheet *titled* `2024` rather than index 2024 — the same escape hatch
-    reaches a sheet titled like a range, say `name:2019-2024`.
+    `-s people -s cities` takes two titles (matched exactly, or failing that
+    ignoring case), and `-s name:2024` picks the sheet *titled* `2024` rather
+    than index 2024 — the same escape hatch reaches a sheet titled like a
+    range, say `name:2019-2024`.
 
 # OUTPUT FILES
 

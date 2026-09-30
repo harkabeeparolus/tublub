@@ -102,9 +102,6 @@ covered then.
   rule for range endpoints. Any tightening must keep `-s -1` erroring as
   index -1 (the guarantee 030 leans on), and `name:` already rescues titles
   shaped like these.
-- The manual's SHEET SELECTION text says indexed lines are selectable "by
-  index or by title"; empty-titled sheets (reachable by index only) and
-  duplicate titles (an ambiguity error) are undocumented exceptions.
 - `CHANGELOG.md` declares Keep a Changelog but defines no link references,
   so every `[X.Y.Z]` heading renders as literal brackets.
 - **Upstream the csv `--dialect` fix to tablib.** Decision 035 works around

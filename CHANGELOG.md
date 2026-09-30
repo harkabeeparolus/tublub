@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   sheet structure: `-l` lists the sheet with its index and title, `-s 0` (or
   the title) selects it, and a spreadsheet save keeps the sheet's own name
   instead of the file name.
+* The manual's SHEET SELECTION rules now name the two cases where a title
+  cannot select a sheet: an empty title (select by index) and a title several
+  sheets share (ambiguous, select by index).
 
 ## [0.8.1] - 2026-08-08
 
