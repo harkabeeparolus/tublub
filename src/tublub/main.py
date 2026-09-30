@@ -798,31 +798,40 @@ def _load_book(
     Tablib says "not a workbook" with UnsupportedFormat, KeyError or
     TypeError, and all three mean "fall back to a single sheet". But a
     TypeError can also mean the workbook reader simply does not accept one
-    of the load options asked for — xlsx and xls read whole workbooks but
-    skip no lines — and falling back there would quietly throw every sheet
-    but the first away. Retrying without the options tells the two apart:
-    if the plain load yields several sheets, the input really is
-    multi-sheet and the options are what failed, so that is an error. A
-    retry yielding one sheet is not worth one — the single-sheet fallback
-    loses nothing and applies the options.
+    of the load options asked for — xlsx, xls and ods read whole workbooks
+    but skip no lines — and falling back there would quietly throw every
+    sheet but the first away. Retrying without the options tells the two
+    apart: if the plain load yields several sheets, the input really is
+    multi-sheet and the options are what failed, so that is an error. If
+    it yields exactly one, that sheet is read on its own with the options
+    — the single-sheet reader takes them and names the sheet as the
+    workbook reader would — and handed back inside a one-sheet workbook,
+    the shape the plain load gives. Options change what is read, never
+    whether the input has sheet structure.
     """
     try:
         return tablib.Databook().load(data, format=fmt, **extra_load_args)
     except (tablib.UnsupportedFormat, KeyError):
         return None
     except TypeError as exc:
-        if extra_load_args and _has_several_sheets(data, fmt):
+        if not extra_load_args:
+            return None
+        count = _plain_sheet_count(data, fmt)
+        if count > 1:
             raise _book_option_error(extra_load_args) from exc
-        return None
+        if count == 0:
+            return None
+        sheet = tablib.import_set(data, format=fmt, **extra_load_args)
+        return tablib.Databook([sheet])
 
 
-def _has_several_sheets(data: str | bytes, fmt: str) -> bool:
-    """Whether the payload holds 2+ sheets when no load options are passed."""
+def _plain_sheet_count(data: str | bytes, fmt: str) -> int:
+    """How many sheets the payload holds when no load options are passed."""
     try:
         book = tablib.Databook().load(data, format=fmt)
     except (tablib.UnsupportedFormat, KeyError, TypeError):
-        return False
-    return len(book.sheets()) > 1
+        return 0
+    return book.size
 
 
 def _book_option_error(extra_load_args: dict[str, Any]) -> TublubError:

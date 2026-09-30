@@ -27,11 +27,6 @@ because nothing else records them:
 - `--list-sheets -t json` machine-readable listing — would lift the
   `--list-sheets`/`-t` mutual exclusion; don't foreclose it, don't build it
   yet.
-- `--skip-lines` on a *single-sheet* workbook still loses the sheet
-  structure to the option fallback (decision 032 stops the multi-sheet data
-  loss only): `-l` prints the bare `rows x cols` line and `-s 0` says the
-  input has no sheet structure. No data loss — the one sheet is read and the
-  option applied — but the listing shape lies about the input.
 
 ---
 
@@ -120,3 +115,9 @@ covered then.
   defaults to a comma anyway, and tsv could pass its tab as `delimiter=`).
   Worth an issue or PR against tablib; tublub's explicit delimiter stays
   correct and harmless whether or not it lands, so nothing here depends on it.
+- **Upstream `skip_lines` on the workbook readers.** Tablib's `import_book`
+  for xlsx, xls and ods takes `headers=` but not `skip_lines=`, while every
+  per-sheet `import_sheet` already accepts it — `import_book` just never
+  forwards it. If it did, `--skip-lines` would work whole-book like `-H`
+  and the probe path of decisions 032/037 would go dead. Nothing in tublub
+  depends on it.

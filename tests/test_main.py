@@ -1058,10 +1058,19 @@ def test_skip_lines_multi_sheet_stdin_errors(multi_sheet_xlsx):
         try_load_stdin(extra_args={"skip_lines": 1}, stdin=stdin)
 
 
-def test_skip_lines_single_sheet_still_loads(one_sheet_xlsx):
-    loaded = try_load_file(one_sheet_xlsx, extra_args={"skip_lines": 1})
-    assert isinstance(loaded, tablib.Dataset)
-    assert len(loaded) == 1
+@pytest.mark.parametrize("fmt", ["xlsx", "xls", "ods"])
+def test_skip_lines_single_sheet_keeps_structure(tmp_path, fmt):
+    """A one-sheet workbook read with --skip-lines is still a titled one-sheet book."""
+    people = tablib.Dataset(headers=["name", "age"], title="people")
+    people.append(["Alice", 30])
+    people.append(["Bob", 25])
+    p = tmp_path / f"single.{fmt}"
+    p.write_bytes(people.export(fmt))
+    loaded = try_load_file(p, extra_args={"skip_lines": 1})
+    assert isinstance(loaded, tablib.Databook)
+    assert loaded.size == 1
+    assert loaded.sheets()[0].title == "people"
+    assert len(loaded.sheets()[0]) == 1
 
 
 def test_no_xlsx_optimize_multi_sheet_still_loads(multi_sheet_xlsx):
@@ -1117,14 +1126,6 @@ def test_no_headers_multi_sheet_keeps_every_sheet(multi_sheet_xlsx):
     for sheet in loaded.sheets():
         assert sheet.headers is None
         assert len(sheet) == 3
-
-
-def test_skip_lines_ods_single_sheet_still_loads(sample_data, tmp_path):
-    p = tmp_path / "data.ods"
-    p.write_bytes(sample_data.export("ods"))
-    loaded = try_load_file(p, extra_args={"skip_lines": 1})
-    assert isinstance(loaded, tablib.Dataset)
-    assert len(loaded) == 1
 
 
 @pytest.mark.parametrize("fmt", ["xlsx", "xls", "ods"])
@@ -1326,6 +1327,14 @@ def test_one_sheet_xlsx_keeps_index(one_sheet_xlsx, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert out == "[0] people  2 rows x 2 cols\n"
+
+
+def test_one_sheet_xlsx_keeps_index_with_skip_lines(one_sheet_xlsx, capsys):
+    """A load option the workbook reader rejects must not hide the sheet."""
+    rc = cli(["--list-sheets", "--skip-lines", "1", str(one_sheet_xlsx)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert out == "[0] people  1 rows x 2 cols\n"
 
 
 def test_csv_falls_back_to_dataset(sample_csv, capsys):
@@ -1697,6 +1706,13 @@ def test_one_sheet_workbook_selectable_by_title(one_sheet_xlsx, capsys):
     rc = cli(["-s", "people", str(one_sheet_xlsx)])
     assert rc == 0
     assert "Alice" in capsys.readouterr().out
+
+
+def test_one_sheet_workbook_selectable_with_skip_lines(one_sheet_xlsx, capsys):
+    """-s 0 reaches the sheet; -H rides along so both options reach the reader."""
+    rc = cli(["-s", "0", "-H", "--skip-lines", "1", "-t", "json", str(one_sheet_xlsx)])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out) == [["Alice", 30], ["Bob", 25]]
 
 
 # ranges

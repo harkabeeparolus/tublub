@@ -1220,3 +1220,46 @@ option, and a header-less spreadsheet is exactly where a user reaches for
 xls. The signature test is an attempt-style check that keeps 002's static
 kwargs table from drifting from upstream — not a new capability matrix; 008
 is untouched.
+
+---
+
+### 037. A one-sheet workbook keeps its shape under an option its workbook reader rejects
+*2026-09-30 · Accepted*
+
+**Context.** 032 tells a "not a workbook" `TypeError` from an "option the
+workbook reader does not take" `TypeError` by retrying the load without
+options, and errors when the retry proves the input multi-sheet. Its
+single-sheet clause — "if it yields one sheet or fails, fall back as before:
+the single-sheet fallback loses nothing and applies the options" — was wrong
+about "loses nothing". The fallback returns a bare sheet, not a one-sheet
+workbook, and `_import_any` then titles it after the file stem (028). So
+`tublub -l --skip-lines 1 one.xlsx` printed the bare `1 rows x 2 cols` line
+where the same file without the option lists `[0] people  2 rows x 2 cols`,
+`-s 0 --skip-lines 1` said the input has no sheet structure, and a
+spreadsheet save named the sheet `one` instead of `people`.
+
+**Decision.** In `_load_book`, a retry that yields exactly one sheet reads
+that sheet on its own with the options (`tablib.import_set`, whose xlsx, xls
+and ods readers take `skip_lines`) and returns it inside a one-sheet
+`Databook` — the shape the plain load produces. The title is whatever
+`import_set` sets: the three spreadsheet `import_set`s go through the same
+`import_sheet` as the workbook readers, which names the set after the sheet,
+so nothing is copied from the retry. Two or more sheets still raise 032's
+error; zero sheets or a failed retry still return `None`.
+`_has_several_sheets` becomes `_plain_sheet_count`, the same retry reporting
+how many sheets it saw. This supersedes 032's single-sheet clause only; the
+rest of 032 stands, and 008 is untouched — every step is still an attempt,
+never a table.
+
+**Why.** Load options change what is read, never whether the input has sheet
+structure: 028's rule that observed titles are never touched already says a
+file must list, select and save the same with or without `--skip-lines`. The
+one-sheet read costs nothing new — the path already paid for the retry plus a
+fallback parse, and the option load replaces the fallback parse. It lives in
+`_load_book` rather than `_import_any` so `load_databook_file` and
+`load_databook_stdin` answer "is this a workbook?" the same way whatever
+options are passed. Emulating `skip_lines` on the retry's sheet was rejected
+as in 032: with headers on, the workbook reader has already consumed the
+header row, so dropping rows afterwards is not what the reader does, and
+reimplementing that is the "teach tublub about formats" move the design
+avoids.

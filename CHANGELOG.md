@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   sheet of a multi-sheet workbook. It was silently ignored there, so the first
   data row became the column names.
 * `--skip-lines` now applies to ODS input, where it was silently ignored.
+* `--skip-lines` on a one-sheet XLS/XLSX/ODS workbook no longer hides the
+  sheet structure: `-l` lists the sheet with its index and title, `-s 0` (or
+  the title) selects it, and a spreadsheet save keeps the sheet's own name
+  instead of the file name.
 
 ## [0.8.1] - 2026-08-08
 
