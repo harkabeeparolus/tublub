@@ -1,9 +1,12 @@
 """Tests for tublub.main."""
 
 import argparse
+import errno
 import io
 import json
+import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -2491,7 +2494,10 @@ def test_outfile_is_directory_exits_cleanly(sample_csv, tmp_path):
     out_dir.mkdir()
     with pytest.raises(SystemExit) as excinfo:
         cli(["-y", str(sample_csv), str(out_dir)])
-    assert str(excinfo.value) == f"Cannot open '{out_dir}': Is a directory"
+    # The message is the OS's own: Windows refuses to open a directory with
+    # EACCES ("Permission denied") where POSIX reports EISDIR.
+    code = errno.EACCES if sys.platform == "win32" else errno.EISDIR
+    assert str(excinfo.value) == f"Cannot open '{out_dir}': {os.strerror(code)}"
 
 
 def test_outfile_missing_parent_exits_cleanly(sample_csv, tmp_path):
