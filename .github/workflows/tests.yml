@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -29,7 +29,15 @@ jobs:
         # a replacement for 3.14 because lazy imports changed behaviour there:
         # Tablib defers tablib.core, which left the format registry empty and
         # broke every format lookup while the older legs stayed green.
+        os: [ubuntu-latest]
         python-version: ["3.11", "3.14", "3.15"]
+        # One Windows leg, on the current Python: the encoding and newline
+        # tests only bite on a non-UTF-8 locale (cp1252 there), and paths and
+        # OS error codes differ. Interpreter differences are covered above,
+        # so the other versions are not repeated here.
+        include:
+          - os: windows-latest
+            python-version: "3.15"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
