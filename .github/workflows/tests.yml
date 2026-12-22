@@ -22,11 +22,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Oldest supported (requires-python) and latest stable. Both run the
+        # Oldest supported (requires-python), plus 3.14 and 3.15. All run the
         # full `just ci`: typecheck results vary by interpreter (mypy and ty
         # check against the running Python's stdlib), and the one duplicated
-        # piece, ruff, costs about a second.
-        python-version: ["3.10", "3.14"]
+        # piece, ruff, costs about a second. 3.15 is its own leg rather than
+        # a replacement for 3.14 because lazy imports changed behaviour there:
+        # Tablib defers tablib.core, which left the format registry empty and
+        # broke every format lookup while the older legs stayed green.
+        python-version: ["3.11", "3.14", "3.15"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -15,6 +15,12 @@ from pathlib import Path
 from typing import IO, Any, TextIO
 
 import tablib
+
+# Tablib registers its built-in formats as a side effect of importing
+# tablib.core, which its package init defers on Python 3.15+ (lazy imports).
+# Import it eagerly so the format registry is populated before get_formats()
+# reads it — otherwise every format is "unknown" until a sheet is loaded.
+import tablib.core
 import tablib.formats
 
 from tublub import __version__
