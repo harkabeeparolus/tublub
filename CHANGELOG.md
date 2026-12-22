@@ -9,11 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+* Minimum Python version is now 3.11; Python 3.10 has reached end of life.
 * The PyPI listing now declares development status (Beta) and Python 3
   support.
 
 ### Fixed
 
+* On Python 3.15, no format was recognized: `-t`/`-f` rejected every value
+  with an empty "use one of:" list, and output files failed with "Unable to
+  detect target file format".
 * Text output is always UTF-8, whether saved to a file or sent to a pipe or
   redirect, instead of the system locale's encoding. On Windows, converting
   data with a character outside the code page (like `č` on cp1252) crashed

@@ -4,7 +4,7 @@ version = "0.8.1"
 description = "Convert tabular data files with Tablib."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
   { name = "Fredrik Mellström", email = "11281108+harkabeeparolus@users.noreply.github.com" },
 ]
