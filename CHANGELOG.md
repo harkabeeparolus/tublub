@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+* Text output is always UTF-8, whether saved to a file or sent to a pipe or
+  redirect, instead of the system locale's encoding. On Windows, converting
+  data with a character outside the code page (like `č` on cp1252) crashed
+  with a `UnicodeEncodeError` traceback and left a truncated output file.
+* TSV files, and CSV/TSV output piped or redirected from stdout, no longer get
+  doubled carriage returns (`\r\r\n` line endings) on Windows.
 * A UTF-8 byte order mark at the start of a text input — Excel's default when
   exporting CSV — is stripped instead of leaking into the first column header.
 * An unreadable input file or an unwritable output path (a missing directory,

@@ -83,11 +83,14 @@ CI and tooling-only changes (workflows, `Justfile`, type-checker config) are nei
   uploads SARIF to code scanning, so CI can find things local runs don't.
 - Dependabot bumps action SHAs + version comments and `uv.lock` (grouped,
   monthly, 7-day cooldown) — don't hand-bump pins, merge its PRs instead.
-- The one pin Dependabot does *not* maintain is `uv_build` in
+- One pin Dependabot does *not* maintain is `uv_build` in
   `build-system.requires`, which isn't in `uv.lock`. When uv's minor version
   moves past the range, `uv build` warns that the requirement "does not
   contain the current uv version" — bump it by hand to
   `>=<installed uv>,<next minor>`, the range `uv init` would write.
+- The other is `just-version` on the `extractions/setup-just` steps (`tests.yml`,
+  `python-publish.yml`): zizmor's `unpinned-tools` audit requires it, and an
+  action *input* is invisible to Dependabot — bump both by hand, together.
 
 ## Tablib gotchas
 

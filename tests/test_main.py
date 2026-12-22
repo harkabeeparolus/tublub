@@ -1,9 +1,12 @@
 """Tests for tublub.main."""
 
 import argparse
+import errno
 import io
 import json
+import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -933,6 +936,83 @@ def test_utf8_bom_stripped_from_header():
     assert isinstance(ds, tablib.Dataset)
     assert ds.headers == ["name", "city"]
     assert ds[0][0] == "Räksmörgås"
+
+
+# --- UTF-8 text files regardless of locale ---
+
+# "č" has no cp1252 mapping, so these fail on a Windows locale code page
+# unless the text file is opened as UTF-8 explicitly.
+
+
+def test_save_dataset_file_writes_utf8(tmp_path):
+    out = tmp_path / "out.csv"
+    data = tablib.Dataset(["1", "Dvořáček"], headers=["id", "name"])
+    save_dataset_file(data, out, {})
+    assert "Dvořáček" in out.read_bytes().decode("utf-8")
+
+
+def test_save_databook_file_writes_utf8(tmp_path):
+    out = tmp_path / "out.html"
+    sheet = tablib.Dataset(["1", "Dvořáček"], headers=["id", "name"], title="s")
+    save_databook_file(tablib.Databook([sheet]), out, {})
+    assert "Dvořáček" in out.read_bytes().decode("utf-8")
+
+
+def test_cli_saves_utf8_text_file(tmp_path, capsys):
+    src = tmp_path / "in.csv"
+    src.write_bytes("id,name\n1,Dvořáček\n".encode())
+    out = tmp_path / "out.tsv"
+    cli([str(src), str(out)])
+    capsys.readouterr()
+    assert out.read_bytes().decode("utf-8").splitlines()[1] == "1\tDvořáček"
+
+
+def test_save_tsv_does_not_double_carriage_returns(tmp_path):
+    """The csv module emits CRLF itself; newline translation must stay off."""
+    out = tmp_path / "out.tsv"
+    save_dataset_file(tablib.Dataset(["1", "x"], headers=["id", "name"]), out, {})
+    assert out.read_bytes() == b"id\tname\r\n1\tx\r\n"
+
+
+def _windows_piped_stdout(raw: io.BytesIO) -> io.TextIOWrapper:
+    """Build a stream shaped like a redirected stdout on a cp1252 Windows."""
+    return io.TextIOWrapper(raw, encoding="cp1252", newline="\r\n")
+
+
+def test_default_handle_piped_text_is_utf8():
+    raw = io.BytesIO()
+    stdout = _windows_piped_stdout(raw)
+    assert _default_export_handle("json", stdout=stdout) is stdout
+    stdout.write("Dvořáček\n")
+    stdout.flush()
+    assert raw.getvalue().decode("utf-8").strip() == "Dvořáček"
+
+
+def test_default_handle_piped_csv_keeps_single_crlf():
+    raw = io.BytesIO()
+    stdout = _windows_piped_stdout(raw)
+    assert _default_export_handle("csv", stdout=stdout) is stdout
+    stdout.write("id,name\r\n")
+    stdout.flush()
+    assert raw.getvalue() == b"id,name\r\n"
+
+
+def test_default_handle_tty_text_keeps_terminal_encoding():
+    class TTYStdout(io.TextIOWrapper):
+        def isatty(self):
+            return True
+
+    stdout = TTYStdout(io.BytesIO(), encoding="cp1252")
+    assert _default_export_handle("json", stdout=stdout) is stdout
+    assert stdout.encoding == "cp1252"
+
+
+def test_load_dataset_file_reads_utf8(tmp_path):
+    src = tmp_path / "in.csv"
+    src.write_bytes("id,name\n1,Dvořáček\n".encode("utf-8-sig"))
+    ds = load_dataset_file(src, {})
+    assert ds.headers == ["id", "name"]
+    assert ds[0][1] == "Dvořáček"
 
 
 # --- load options on a multi-sheet input ---
@@ -2414,7 +2494,10 @@ def test_outfile_is_directory_exits_cleanly(sample_csv, tmp_path):
     out_dir.mkdir()
     with pytest.raises(SystemExit) as excinfo:
         cli(["-y", str(sample_csv), str(out_dir)])
-    assert str(excinfo.value) == f"Cannot open '{out_dir}': Is a directory"
+    # The message is the OS's own: Windows refuses to open a directory with
+    # EACCES ("Permission denied") where POSIX reports EISDIR.
+    code = errno.EACCES if sys.platform == "win32" else errno.EISDIR
+    assert str(excinfo.value) == f"Cannot open '{out_dir}': {os.strerror(code)}"
 
 
 def test_outfile_missing_parent_exits_cleanly(sample_csv, tmp_path):

@@ -40,6 +40,11 @@ jobs:
 
       - name: Install just
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          # Pinned so a new just release cannot change CI unreviewed (zizmor's
+          # unpinned-tools audit). Dependabot does not track this input - bump
+          # it by hand.
+          just-version: "1.60.0"
 
       - name: Run checks
         run: just ci
