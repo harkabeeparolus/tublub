@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Changed
 
 * Minimum Python version is now 3.11; Python 3.10 has reached end of life.
