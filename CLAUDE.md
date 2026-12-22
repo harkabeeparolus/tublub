@@ -87,7 +87,11 @@ CI and tooling-only changes (workflows, `Justfile`, type-checker config) are nei
   `build-system.requires`, which isn't in `uv.lock`. When uv's minor version
   moves past the range, `uv build` warns that the requirement "does not
   contain the current uv version" — bump it by hand to
-  `>=<installed uv>,<next minor>`, the range `uv init` would write.
+  `>=<floor>,<next minor>`. The floor is the *older* of the installed uv and
+  the newest uv in the pinned setup-uv's
+  `src/download/checksum/known-checksums.json`: `python-publish.yml` builds
+  releases with that one (`version: latest-known`), and a floor above it
+  brings the warning back at release time.
 - The other is `just-version` on the `extractions/setup-just` steps (`tests.yml`,
   `python-publish.yml`): zizmor's `unpinned-tools` audit requires it, and an
   action *input* is invisible to Dependabot — bump both by hand, together.
