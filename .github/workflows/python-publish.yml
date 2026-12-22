@@ -28,6 +28,12 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
+          # The uv that builds the release must match a checksum bundled in
+          # this SHA-pinned action, not one fetched at run time. latest-known
+          # picks the newest uv that has one, so uv here moves only when
+          # Dependabot bumps setup-uv.
+          version: latest-known
+          require-checksums: true
 
       - name: Check release tag matches project version
         env:
