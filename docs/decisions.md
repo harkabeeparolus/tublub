@@ -1128,3 +1128,33 @@ it, future call sites included. Reusing the OS's own `strerror` instead of
 composing per-case messages follows the same instinct as 008's "ask, don't
 tabulate": the kernel already names the failure better than a hand-rolled
 message table would.
+
+---
+
+### 034. Text output is UTF-8, never the locale's encoding
+*2026-12-22 · Accepted*
+
+**Context.** Text input has been decoded as UTF-8 explicitly since 0.8.1, but
+text *output* was opened with Python's default — the locale's encoding. On
+Linux and macOS that is UTF-8 anyway, so nothing showed. On Windows it is a
+legacy code page (cp1252 here), and saving a workbook holding a `č` to CSV
+died with a `UnicodeEncodeError` traceback halfway through the write, leaving
+a truncated file; `tublub in.xlsx > out.csv` died the same way. The same
+default also translated newlines on everything but CSV, so TSV — written by
+the same `csv` module, which emits `\r\n` itself — came out as `\r\r\n`.
+
+**Decision.** `_open_for_format` opens every text file as UTF-8 (`utf-8-sig`
+for reads, matching `_decode_text`). `_default_export_handle` reconfigures a
+stdout that is *not* a terminal to UTF-8 and to the format's `open_kwargs`
+newline policy, so a pipe or redirect gets the bytes a file would. A terminal
+is left untouched. TSV gains CSV's `newline=""` entry in `FORMATS`.
+
+**Why.** tublub reads only UTF-8, so UTF-8 is the one output encoding that
+round-trips through it, and a file's bytes should not depend on which machine
+wrote them. The locale's code page cannot represent what a spreadsheet can
+hold, so honouring it means some conversions cannot succeed at all. The
+terminal is the exception because it is a display, not a file: Python already
+talks Unicode to a Windows console, and forcing UTF-8 onto a terminal set to
+something else would garble it. The stdout gate reads `stdout.isatty()` on the
+injected stream, as the binary-to-TTY check beside it already does. No BOM is
+written: it would help Excel open the CSV but leak into every other consumer.

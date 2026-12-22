@@ -74,7 +74,10 @@ FORMATS: dict[str, FormatConfig] = {
         save_args=frozenset({"delimiter", "quotechar", "dialect"}),
         open_kwargs={"newline": ""},
     ),
-    "tsv": FormatConfig(load_args=frozenset({"skip_lines", "headers"})),
+    "tsv": FormatConfig(
+        load_args=frozenset({"skip_lines", "headers"}),
+        open_kwargs={"newline": ""},
+    ),
     "xlsx": FormatConfig(binary=True, load_args=frozenset({"skip_lines", "read_only"})),
     "xls": FormatConfig(binary=True, load_args=frozenset({"skip_lines"})),
     "dbf": FormatConfig(binary=True),
@@ -588,6 +591,12 @@ def _open_for_format(file_name: Path, cfg: FormatConfig, *, write: bool) -> IO[A
     sets a non-default newline; it is threaded through here so callers don't
     reach into cfg.open_kwargs at every open site.
 
+    Text files are always UTF-8, never the locale's encoding: a Windows
+    code page cannot hold every character a spreadsheet can, so a save
+    would crash mid-write on the first one it lacks, and the same file
+    would come out differently per machine. Reads use utf-8-sig, which
+    additionally drops the byte order mark Excel puts on CSV exports.
+
     write=True truncates the file the moment it is opened, before the caller
     has written a byte. A caller whose export can still fail must therefore
     render its payload first and open only once that succeeded, or a refused
@@ -597,8 +606,12 @@ def _open_for_format(file_name: Path, cfg: FormatConfig, *, write: bool) -> IO[A
     """
     mode = "w" if write else "r"
     if cfg.binary:
-        mode += "b"
-    return file_name.open(mode, newline=cfg.open_kwargs.get("newline"))
+        return file_name.open(mode + "b")
+    return file_name.open(
+        mode,
+        encoding="utf-8" if write else "utf-8-sig",
+        newline=cfg.open_kwargs.get("newline"),
+    )
 
 
 def load_dataset_file(
@@ -1113,6 +1126,14 @@ def _default_export_handle(
     stdout substitutes any text stream (with a .buffer) for the real
     sys.stdout, resolved at call time so tests can inject one without
     patching global state.
+
+    Text sent to a pipe or a redirect is written the way a text file would
+    be: as UTF-8 and under the format's own newline policy. Otherwise the
+    stream keeps the locale's encoding, and on a Windows code page
+    "tublub in.xlsx > out.csv" crashes on the first character the code
+    page lacks and doubles every carriage return the csv writer emits. A
+    terminal is left alone — it already displays what it is given, and
+    forcing UTF-8 onto one that expects something else would garble it.
     """
     if stdout is None:
         stdout = sys.stdout
@@ -1121,6 +1142,11 @@ def _default_export_handle(
             msg = f"Format {target_format} is binary, not printing to console!"
             raise TublubError(msg)
         return stdout.buffer
+    if isinstance(stdout, io.TextIOWrapper) and not stdout.isatty():
+        cfg = FORMATS.get(target_format, _DEFAULT_FMT)
+        stdout.reconfigure(encoding="utf-8")
+        if "newline" in cfg.open_kwargs:
+            stdout.reconfigure(newline=cfg.open_kwargs["newline"])
     return stdout
 
 
