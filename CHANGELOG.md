@@ -47,7 +47,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 * `-H`/`--no-headers` now applies to XLS, XLSX and ODS input, including every
   sheet of a multi-sheet workbook. It was silently ignored there, so the first
   data row became the column names.
-* `--skip-lines` now applies to ODS input, where it was silently ignored.
+* `--skip-lines` now applies to ODS input, where it was silently ignored. One
+  case is refused with an error instead: when the first sheet's rows are of
+  unequal width — a banner line above a wider table — the file cannot be
+  checked for further sheets, so nothing is read.
+* The error for load options on a multi-sheet workbook names only the option
+  that cannot be applied there (`--skip-lines`). It also blamed
+  `--no-xlsx-optimize` when the two were combined, although that one works on
+  every sheet.
 * `--skip-lines` on a one-sheet XLS/XLSX/ODS workbook no longer hides the
   sheet structure: `-l` lists the sheet with its index and title, `-s 0` (or
   the title) selects it, and a spreadsheet save keeps the sheet's own name

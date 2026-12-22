@@ -82,7 +82,9 @@ the formats the installed Tablib supports.
 :   For CSV/TSV/XLS/XLSX/ODS input, skip this many lines at the top. Not
     supported when the input is a multi-sheet workbook — **tublub** reports
     an error rather than reading one sheet and dropping the rest. Convert a
-    single sheet first, then skip lines on the result.
+    single sheet first, then skip lines on the result. An ODS file whose
+    first sheet has rows of unequal width is refused as well, because it
+    cannot be checked for further sheets.
 
 **--no-xlsx-optimize**
 :   Disable optimized (`read_only`) loading of XLSX files. Slower, but it

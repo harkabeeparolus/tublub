@@ -7,6 +7,7 @@ either in the requested output format, or pretty-printed as a table.
 import argparse
 import csv
 import functools
+import inspect
 import io
 import sys
 from collections import Counter
@@ -807,7 +808,9 @@ def _load_book(
     — the single-sheet reader takes them and names the sheet as the
     workbook reader would — and handed back inside a one-sheet workbook,
     the shape the plain load gives. Options change what is read, never
-    whether the input has sheet structure.
+    whether the input has sheet structure. The one exception is an option
+    read that leaves the sheet empty: that is no workbook to hand back, so
+    the fallback takes over and its caller reports that nothing was loaded.
     """
     try:
         return tablib.Databook().load(data, format=fmt, **extra_load_args)
@@ -816,30 +819,69 @@ def _load_book(
     except TypeError as exc:
         if not extra_load_args:
             return None
-        count = _plain_sheet_count(data, fmt)
+        count = _plain_sheet_count(data, fmt, extra_load_args)
         if count > 1:
-            raise _book_option_error(extra_load_args) from exc
+            raise _book_option_error(fmt, extra_load_args) from exc
         if count == 0:
             return None
         sheet = tablib.import_set(data, format=fmt, **extra_load_args)
-        return tablib.Databook([sheet])
+        return tablib.Databook([sheet]) if sheet else None
 
 
-def _plain_sheet_count(data: str | bytes, fmt: str) -> int:
-    """How many sheets the payload holds when no load options are passed."""
+def _plain_sheet_count(
+    data: str | bytes, fmt: str, extra_load_args: dict[str, Any]
+) -> int:
+    """How many sheets the payload holds when no load options are passed.
+
+    A sheet whose rows differ in width cannot be read plainly at all, and
+    a banner line above a wider table — the usual reason to skip lines —
+    is exactly that. Tablib's workbook readers add each sheet to the book
+    as they finish it, so when a later sheet fails, the ones already read
+    plus the one that failed prove the input multi-sheet. When the first
+    sheet fails nothing is known about what follows it, and reading on
+    regardless could fold several sheets into one, so that is an error
+    naming the options that forced the question.
+    """
+    book = tablib.Databook()
     try:
-        book = tablib.Databook().load(data, format=fmt)
+        book.load(data, format=fmt)
     except (tablib.UnsupportedFormat, KeyError, TypeError):
         return 0
+    except tablib.InvalidDimensions as exc:
+        if book.size:
+            return book.size + 1
+        flags, _ = _rejected_flags(fmt, extra_load_args)
+        msg = (
+            f"{flags} can not be applied: the first sheet has rows of unequal "
+            "width, so the input can not be checked for further sheets\n"
+            "give every row the same number of cells first"
+        )
+        raise TublubError(msg) from exc
     return book.size
 
 
-def _book_option_error(extra_load_args: dict[str, Any]) -> TublubError:
-    """Name the load options a multi-sheet input cannot be read with."""
-    flags = ", ".join(
-        sorted(_LOAD_FLAGS.get(k, f"--{k.replace('_', '-')}") for k in extra_load_args)
+def _rejected_flags(fmt: str, extra_load_args: dict[str, Any]) -> tuple[str, int]:
+    """Spell out the load options the format's workbook reader cannot take.
+
+    Returns the flags as a comma-separated string, and how many there are.
+    Only options the reader has no parameter for count: the others work on
+    every sheet, and blaming them too would send the user off to work
+    around an option that needed no such thing.
+    """
+    reader = tablib.formats.registry.get_format(fmt).import_book
+    accepted = inspect.signature(reader).parameters
+    flags = sorted(
+        _LOAD_FLAGS.get(k, f"--{k.replace('_', '-')}")
+        for k in extra_load_args
+        if k not in accepted
     )
-    verb = "is" if len(extra_load_args) == 1 else "are"
+    return ", ".join(flags), len(flags)
+
+
+def _book_option_error(fmt: str, extra_load_args: dict[str, Any]) -> TublubError:
+    """Name the load options a multi-sheet input cannot be read with."""
+    flags, count = _rejected_flags(fmt, extra_load_args)
+    verb = "is" if count == 1 else "are"
     msg = (
         f"{flags} {verb} not supported for multi-sheet input\n"
         f"select one sheet and convert it first, then apply {flags} to the result"
@@ -1181,7 +1223,9 @@ def filter_args(
     to the csv module, and there an explicit delimiter beats the dialect's,
     so a dialect alone could never change how fields are split — when
     reading or when writing. Spelling the dialect's delimiter out is a no-op
-    for the csv module, so this is exact for every dialect.
+    for the csv module, so this is exact for every dialect. The dialect may
+    be a registered name or anything else csv.reader takes — a Dialect class
+    or instance — and only a name needs looking up.
     """
     if file_format is None:
         return {}
@@ -1189,7 +1233,10 @@ def filter_args(
     allowed = cfg.load_args if phase == "load" else cfg.save_args
     kwargs = {k: v for k, v in user_args.items() if k in allowed and v is not None}
     if "dialect" in kwargs:
-        kwargs.setdefault("delimiter", csv.get_dialect(kwargs["dialect"]).delimiter)
+        dialect = kwargs["dialect"]
+        if isinstance(dialect, str):
+            dialect = csv.get_dialect(dialect)
+        kwargs.setdefault("delimiter", dialect.delimiter)
     return kwargs
 
 

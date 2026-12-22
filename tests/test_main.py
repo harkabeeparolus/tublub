@@ -1,6 +1,7 @@
 """Tests for tublub.main."""
 
 import argparse
+import csv
 import errno
 import inspect
 import io
@@ -13,6 +14,9 @@ from pathlib import Path
 import pytest
 import tablib
 import tablib.formats
+from odf.opendocument import OpenDocumentSpreadsheet
+from odf.table import Table, TableCell, TableRow
+from odf.text import P
 
 from tublub import __version__
 from tublub.main import (
@@ -152,6 +156,13 @@ def test_save_extra_args():
     user_args = {"tablefmt": "fancy_grid"}
     result = filter_args("save", user_args, "cli")
     assert result == {"tablefmt": "fancy_grid"}
+
+
+@pytest.mark.parametrize("dialect", [csv.excel_tab, csv.excel_tab()])
+def test_dialect_object_supplies_its_delimiter(dialect):
+    """A library caller may pass what csv.reader takes: a Dialect, not a name."""
+    result = filter_args("save", {"dialect": dialect}, "csv")
+    assert result == {"dialect": dialect, "delimiter": "\t"}
 
 
 # --- get_formats ---
@@ -1071,6 +1082,62 @@ def test_skip_lines_single_sheet_keeps_structure(tmp_path, fmt):
     assert loaded.size == 1
     assert loaded.sheets()[0].title == "people"
     assert len(loaded.sheets()[0]) == 1
+
+
+def test_multi_sheet_error_names_only_the_rejected_option(multi_sheet_xlsx):
+    """-H and --no-xlsx-optimize work whole-book, so only --skip-lines is blamed."""
+    extra_args = {"skip_lines": 1, "headers": False, "read_only": False}
+    with pytest.raises(TublubError) as excinfo:
+        try_load_file(multi_sheet_xlsx, extra_args=extra_args)
+    assert str(excinfo.value).startswith("--skip-lines is not supported")
+    assert "-H" not in str(excinfo.value)
+    assert "--no-xlsx-optimize" not in str(excinfo.value)
+
+
+def test_skip_lines_past_the_end_reports_no_data(one_sheet_xlsx, tmp_path):
+    """Skipping every row is an empty load, not an empty output file."""
+    out = tmp_path / "out.csv"
+    with pytest.raises(SystemExit) as excinfo:
+        cli(["--skip-lines", "99", str(one_sheet_xlsx), str(out)])
+    assert "No data was loaded" in str(excinfo.value)
+    assert not out.exists()
+
+
+def _write_ods(path, sheets):
+    """Write an ODS file from {title: rows}; unlike Tablib, rows may be ragged."""
+    doc = OpenDocumentSpreadsheet()
+    for title, rows in sheets.items():
+        table = Table(name=title)
+        for row in rows:
+            table_row = TableRow()
+            for value in row:
+                cell = TableCell(valuetype="string")
+                cell.addElement(P(text=value))
+                table_row.addElement(cell)
+            table.addElement(table_row)
+        doc.spreadsheet.addElement(table)
+    doc.save(str(path))
+
+
+_BANNER_SHEET = [["Report 2026"], ["name", "age"], ["Alice", "30"], ["Bob", "25"]]
+
+
+def test_skip_lines_ods_banner_on_first_sheet_is_a_clean_error(tmp_path):
+    """A ragged first sheet hides whether more follow, so nothing is guessed."""
+    p = tmp_path / "banner.ods"
+    _write_ods(p, {"people": _BANNER_SHEET})
+    with pytest.raises(SystemExit) as excinfo:
+        cli(["--skip-lines", "1", "-t", "json", str(p)])
+    assert "--skip-lines can not be applied" in str(excinfo.value)
+    assert "unequal width" in str(excinfo.value)
+
+
+def test_skip_lines_ods_banner_on_a_later_sheet_errors(tmp_path):
+    """A sheet read before the ragged one proves the input multi-sheet."""
+    p = tmp_path / "book.ods"
+    _write_ods(p, {"cities": [["city"], ["Stockholm"]], "people": _BANNER_SHEET})
+    with pytest.raises(TublubError, match="--skip-lines is not supported"):
+        try_load_file(p, extra_args={"skip_lines": 1})
 
 
 def test_no_xlsx_optimize_multi_sheet_still_loads(multi_sheet_xlsx):

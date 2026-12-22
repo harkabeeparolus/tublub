@@ -1263,3 +1263,45 @@ as in 032: with headers on, the workbook reader has already consumed the
 header row, so dropping rows afterwards is not what the reader does, and
 reimplementing that is the "teach tublub about formats" move the design
 avoids.
+
+---
+
+### 038. The option probe names only rejected options and stops at a ragged first sheet
+*2026-12-22 · Accepted*
+
+**Context.** A review of 036/037 before they shipped found the probe of 032
+and 037 wrong in three ways. (1) 032's error named every load option passed,
+so `-H --skip-lines 1 book.xlsx` said `-H` is unsupported for multi-sheet
+input right after 036 made it work there; `--no-xlsx-optimize` had been
+blamed the same way since 0.8.1. (2) The plain retry can itself fail: an ODS
+sheet with a banner line narrower than its table raises `InvalidDimensions`
+without `--skip-lines`, which neither 032 nor 037 caught, so the option that
+exists to skip such a line ended in a traceback. (3) 037's one-sheet read can
+come back empty (`--skip-lines 99`), and inside a workbook that bypassed the
+"No data was loaded" guard, which asks only a bare sheet: an empty output
+file and exit 0.
+
+**Decision.** (1) Both probe errors name only the options the format's
+`import_book` has no parameter for, read from its signature. (2) When the
+plain retry raises `InvalidDimensions`, the sheets Tablib had already added
+to the book plus the failing one are counted: two or more is 032's
+multi-sheet error. If the *first* sheet failed, nothing is known about what
+follows, and `_load_book` raises a `TublubError` ("--skip-lines can not be
+applied: the first sheet has rows of unequal width, so the input can not be
+checked for further sheets") with the remedy on its own line. (3) An option
+read that leaves the one sheet empty returns `None`, so the fallback and its
+existing guard report "No data was loaded" as before 037. This refines 032's
+error wording and 037's "a failed retry still returns `None`" clause; the
+rest of both stands.
+
+**Why.** (2) is the contested one. Reading the first sheet with the options
+anyway makes the common one-sheet banner file work, but Tablib's ODS
+`import_set` walks *every* table into one set, so on a multi-sheet file it
+silently folds the sheets together under the last sheet's headers — the
+silent loss 032 exists to prevent, and worse than the traceback it replaces.
+Counting the tables with odfpy directly would settle it, and was rejected as
+the format-specific knowledge 008, 032 and 037 all decline. So the banner
+case stays unsupported on ODS until Tablib's `import_book` forwards
+`skip_lines` (`docs/TODO.md`), and says so cleanly. The signature check in
+(1) is not a capability table: it asks the installed reader, as the
+`load_args` test of 036 does. (3) costs one extra parse, on an error path.

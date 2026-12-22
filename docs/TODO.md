@@ -116,5 +116,18 @@ covered then.
   for xlsx, xls and ods takes `headers=` but not `skip_lines=`, while every
   per-sheet `import_sheet` already accepts it — `import_book` just never
   forwards it. If it did, `--skip-lines` would work whole-book like `-H`
-  and the probe path of decisions 032/037 would go dead. Nothing in tublub
-  depends on it.
+  and the probe path of decisions 032/037 would go dead — including 038's
+  refusal of an ODS file whose first sheet has a banner line narrower than
+  the table, the one `--skip-lines` use that still does not work.
+- **Tablib's ODS reader ignores `number-rows-repeated`** (found in the
+  2026-12-22 review, reproduced on tablib 3.10.0). `import_sheet` counts
+  `table-row` elements, and consecutive identical rows are stored once with
+  a repeat count. So `--skip-lines 2` over two identical banner rows skips
+  three lines and promotes a data row to the header, and — with no option at
+  all — three identical data rows load as one. Not fixable in tublub without
+  reimplementing the reader; needs an upstream issue.
+- **A ragged ODS sheet without load options is still a traceback.** Plain
+  `tublub banner.ods` (rows of unequal width) dies with Tablib's
+  `InvalidDimensions`; 038 only converts it on the option-probe path. A
+  clean message at the load boundary would cover this and a `--skip-lines`
+  count too small to clear the banner.
