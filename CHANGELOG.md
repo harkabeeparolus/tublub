@@ -40,6 +40,28 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `--list-formats` does, instead of as a Python tuple.
 * `--dialect` has always accepted `excel-tab` as well; the help text and
   manual now say so.
+* `--dialect excel-tab` now actually reads and writes tab-separated CSV. The
+  dialect's delimiter was silently overridden by the comma default, on both
+  load and save, so the flag only appeared to work with dialects that use a
+  comma anyway. An explicit `-d` still takes precedence over the dialect.
+* `-H`/`--no-headers` now applies to XLS, XLSX and ODS input, including every
+  sheet of a multi-sheet workbook. It was silently ignored there, so the first
+  data row became the column names.
+* `--skip-lines` now applies to ODS input, where it was silently ignored. One
+  case is refused with an error instead: when the first sheet's rows are of
+  unequal width — a banner line above a wider table — the file cannot be
+  checked for further sheets, so nothing is read.
+* The error for load options on a multi-sheet workbook names only the option
+  that cannot be applied there (`--skip-lines`). It also blamed
+  `--no-xlsx-optimize` when the two were combined, although that one works on
+  every sheet.
+* `--skip-lines` on a one-sheet XLS/XLSX/ODS workbook no longer hides the
+  sheet structure: `-l` lists the sheet with its index and title, `-s 0` (or
+  the title) selects it, and a spreadsheet save keeps the sheet's own name
+  instead of the file name.
+* The manual's SHEET SELECTION rules now name the two cases where a title
+  cannot select a sheet: an empty title (select by index) and a title several
+  sheets share (ambiguous, select by index).
 
 ## [0.8.1] - 2026-08-08
 

@@ -7,6 +7,7 @@ either in the requested output format, or pretty-printed as a table.
 import argparse
 import csv
 import functools
+import inspect
 import io
 import sys
 from collections import Counter
@@ -84,10 +85,12 @@ FORMATS: dict[str, FormatConfig] = {
         load_args=frozenset({"skip_lines", "headers"}),
         open_kwargs={"newline": ""},
     ),
-    "xlsx": FormatConfig(binary=True, load_args=frozenset({"skip_lines", "read_only"})),
-    "xls": FormatConfig(binary=True, load_args=frozenset({"skip_lines"})),
+    "xlsx": FormatConfig(
+        binary=True, load_args=frozenset({"skip_lines", "read_only", "headers"})
+    ),
+    "xls": FormatConfig(binary=True, load_args=frozenset({"skip_lines", "headers"})),
     "dbf": FormatConfig(binary=True),
-    "ods": FormatConfig(binary=True),
+    "ods": FormatConfig(binary=True, load_args=frozenset({"skip_lines", "headers"})),
     "cli": FormatConfig(save_args=frozenset({"tablefmt"})),
 }
 _DEFAULT_FMT = FormatConfig()
@@ -796,39 +799,89 @@ def _load_book(
     Tablib says "not a workbook" with UnsupportedFormat, KeyError or
     TypeError, and all three mean "fall back to a single sheet". But a
     TypeError can also mean the workbook reader simply does not accept one
-    of the load options asked for — xlsx and xls read whole workbooks but
-    skip no lines — and falling back there would quietly throw every sheet
-    but the first away. Retrying without the options tells the two apart:
-    if the plain load yields several sheets, the input really is
-    multi-sheet and the options are what failed, so that is an error. A
-    retry yielding one sheet is not worth one — the single-sheet fallback
-    loses nothing and applies the options.
+    of the load options asked for — xlsx, xls and ods read whole workbooks
+    but skip no lines — and falling back there would quietly throw every
+    sheet but the first away. Retrying without the options tells the two
+    apart: if the plain load yields several sheets, the input really is
+    multi-sheet and the options are what failed, so that is an error. If
+    it yields exactly one, that sheet is read on its own with the options
+    — the single-sheet reader takes them and names the sheet as the
+    workbook reader would — and handed back inside a one-sheet workbook,
+    the shape the plain load gives. Options change what is read, never
+    whether the input has sheet structure. The one exception is an option
+    read that leaves the sheet empty: that is no workbook to hand back, so
+    the fallback takes over and its caller reports that nothing was loaded.
     """
     try:
         return tablib.Databook().load(data, format=fmt, **extra_load_args)
     except (tablib.UnsupportedFormat, KeyError):
         return None
     except TypeError as exc:
-        if extra_load_args and _has_several_sheets(data, fmt):
-            raise _book_option_error(extra_load_args) from exc
-        return None
+        if not extra_load_args:
+            return None
+        count = _plain_sheet_count(data, fmt, extra_load_args)
+        if count > 1:
+            raise _book_option_error(fmt, extra_load_args) from exc
+        if count == 0:
+            return None
+        sheet = tablib.import_set(data, format=fmt, **extra_load_args)
+        return tablib.Databook([sheet]) if sheet else None
 
 
-def _has_several_sheets(data: str | bytes, fmt: str) -> bool:
-    """Whether the payload holds 2+ sheets when no load options are passed."""
+def _plain_sheet_count(
+    data: str | bytes, fmt: str, extra_load_args: dict[str, Any]
+) -> int:
+    """How many sheets the payload holds when no load options are passed.
+
+    A sheet whose rows differ in width cannot be read plainly at all, and
+    a banner line above a wider table — the usual reason to skip lines —
+    is exactly that. Tablib's workbook readers add each sheet to the book
+    as they finish it, so when a later sheet fails, the ones already read
+    plus the one that failed prove the input multi-sheet. When the first
+    sheet fails nothing is known about what follows it, and reading on
+    regardless could fold several sheets into one, so that is an error
+    naming the options that forced the question.
+    """
+    book = tablib.Databook()
     try:
-        book = tablib.Databook().load(data, format=fmt)
+        book.load(data, format=fmt)
     except (tablib.UnsupportedFormat, KeyError, TypeError):
-        return False
-    return len(book.sheets()) > 1
+        return 0
+    except tablib.InvalidDimensions as exc:
+        if book.size:
+            return book.size + 1
+        flags, _ = _rejected_flags(fmt, extra_load_args)
+        msg = (
+            f"{flags} can not be applied: the first sheet has rows of unequal "
+            "width, so the input can not be checked for further sheets\n"
+            "give every row the same number of cells first"
+        )
+        raise TublubError(msg) from exc
+    return book.size
 
 
-def _book_option_error(extra_load_args: dict[str, Any]) -> TublubError:
-    """Name the load options a multi-sheet input cannot be read with."""
-    flags = ", ".join(
-        sorted(_LOAD_FLAGS.get(k, f"--{k.replace('_', '-')}") for k in extra_load_args)
+def _rejected_flags(fmt: str, extra_load_args: dict[str, Any]) -> tuple[str, int]:
+    """Spell out the load options the format's workbook reader cannot take.
+
+    Returns the flags as a comma-separated string, and how many there are.
+    Only options the reader has no parameter for count: the others work on
+    every sheet, and blaming them too would send the user off to work
+    around an option that needed no such thing.
+    """
+    reader = tablib.formats.registry.get_format(fmt).import_book
+    accepted = inspect.signature(reader).parameters
+    flags = sorted(
+        _LOAD_FLAGS.get(k, f"--{k.replace('_', '-')}")
+        for k in extra_load_args
+        if k not in accepted
     )
-    verb = "is" if len(extra_load_args) == 1 else "are"
+    return ", ".join(flags), len(flags)
+
+
+def _book_option_error(fmt: str, extra_load_args: dict[str, Any]) -> TublubError:
+    """Name the load options a multi-sheet input cannot be read with."""
+    flags, count = _rejected_flags(fmt, extra_load_args)
+    verb = "is" if count == 1 else "are"
     msg = (
         f"{flags} {verb} not supported for multi-sheet input\n"
         f"select one sheet and convert it first, then apply {flags} to the result"
@@ -1164,12 +1217,27 @@ def filter_args(
     """Select keyword arguments allowed for the given format and phase.
 
     Phase is "load" or "save".
+
+    A csv dialect is forwarded together with its own delimiter unless one
+    was given explicitly. Tablib fills in a comma before handing the kwargs
+    to the csv module, and there an explicit delimiter beats the dialect's,
+    so a dialect alone could never change how fields are split — when
+    reading or when writing. Spelling the dialect's delimiter out is a no-op
+    for the csv module, so this is exact for every dialect. The dialect may
+    be a registered name or anything else csv.reader takes — a Dialect class
+    or instance — and only a name needs looking up.
     """
     if file_format is None:
         return {}
     cfg = FORMATS.get(file_format, _DEFAULT_FMT)
     allowed = cfg.load_args if phase == "load" else cfg.save_args
-    return {k: v for k, v in user_args.items() if k in allowed and v is not None}
+    kwargs = {k: v for k, v in user_args.items() if k in allowed and v is not None}
+    if "dialect" in kwargs:
+        dialect = kwargs["dialect"]
+        if isinstance(dialect, str):
+            dialect = csv.get_dialect(dialect)
+        kwargs.setdefault("delimiter", dialect.delimiter)
+    return kwargs
 
 
 @functools.cache
@@ -1486,13 +1554,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
         action="store_const",
         const=False,
         default=None,
-        help="CSV/TSV input data has no header row",
+        help="CSV/TSV/XLS/XLSX/ODS input data has no header row",
     )
     input_group.add_argument(
         "--skip-lines",
         type=int,
         metavar="LINES",
-        help="for CSV/TSV/XLS/XLSX input, skip lines at the top",
+        help="for CSV/TSV/XLS/XLSX/ODS input, skip lines at the top",
     )
     input_group.add_argument(
         "--no-xlsx-optimize",

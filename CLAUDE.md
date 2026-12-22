@@ -107,10 +107,13 @@ CI and tooling-only changes (workflows, `Justfile`, type-checker config) are nei
   `try_load_*` handshake tries Databook first.
 - csv `import_set`/`export_stream_set` run `kwargs.setdefault("delimiter", ",")`
   before `csv.reader`/`csv.writer`, and an explicit `delimiter=` overrides the
-  dialect's own — a `dialect=` kwarg can never change the delimiter, which
-  makes `--dialect` inert on csv *load* (quirks entry in `docs/TODO.md`).
+  dialect's own — a `dialect=` kwarg alone can never change the delimiter, on
+  load *or* save (`unix`/`excel` hide it because their delimiter is a comma).
+  That is why `filter_args` fills in the dialect's delimiter (decision 035).
 - `export_book` for rst omits sheet titles (html keeps them) — book-export
   tests assert on sheet *data*, not titles.
+- xls and ods load integers back as floats (`30` becomes `30.0`); xlsx keeps
+  ints. Round-trip tests compare values (`30 == 30.0`), never rendered text.
 
 ## Ruff gotchas
 

@@ -53,9 +53,9 @@ data = { data = "data" }
 [tool.mypy]
 files = ["src", "tests"]
 
-# Tablib ships no py.typed marker; only its imports go unchecked.
+# Tablib and odfpy ship no py.typed marker; only their imports go unchecked.
 [[tool.mypy.overrides]]
-module = "tablib.*"
+module = ["tablib.*", "odf.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

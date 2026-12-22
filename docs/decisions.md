@@ -1158,3 +1158,150 @@ talks Unicode to a Windows console, and forcing UTF-8 onto a terminal set to
 something else would garble it. The stdout gate reads `stdout.isatty()` on the
 injected stream, as the binary-to-TTY check beside it already does. No BOM is
 written: it would help Excel open the CSV but leak into every other consumer.
+
+### 035. A csv dialect is forwarded together with its own delimiter
+*2026-09-30 · Accepted*
+
+**Context.** `--dialect excel-tab` did nothing. Tablib's csv `import_set` and
+`export_stream_set` both run `kwargs.setdefault("delimiter", ",")` before
+calling `csv.reader`/`csv.writer`, and the csv module lets an explicit
+`delimiter=` override the dialect's own — so the dialect's delimiter never
+reached the parser or the writer. The other two stdlib dialects, `excel` and
+`unix`, use a comma anyway, which is why the flag appeared to work (the
+`unix` save test passed) and why `docs/TODO.md` recorded the bug as
+load-only.
+
+**Decision.** `filter_args` forwards a `dialect` kwarg together with that
+dialect's delimiter (`csv.get_dialect(name).delimiter`) unless the user gave
+one explicitly, in both phases. `-d` keeps beating the dialect's delimiter.
+Nothing else changes: the flag surface, the manual's "input and output
+dialect" wording, and the error paths (argparse `choices` already rejects
+unknown names; a library caller passing one gets the same `csv.Error` from
+`get_dialect` that `csv.reader` would have raised) are all as before.
+
+**Why.** For the csv module, `dialect="excel-tab", delimiter="\t"` is exactly
+`dialect="excel-tab"`, so the fix is faithful for every dialect and stays
+harmless if tablib ever stops filling in the default. The two alternatives
+the TODO listed were rejected: scoping `dialect` to `save_args` would falsify
+the manual and still leave `excel-tab` broken on save, and waiting for an
+upstream tablib fix leaves users with a documented flag that does nothing.
+`filter_args` is the single chokepoint every load and save call site goes
+through, so the library helpers are fixed along with the CLI (a
+`load_dataset_file(p, extra_args={"dialect": ...})` caller gets the same
+behaviour) — one place, no format conditionals in the loaders.
+
+---
+
+### 036. `load_args` mirrors Tablib's importer signature
+*2026-09-30 · Accepted*
+
+**Context.** `-H/--no-headers` was silently dropped for xlsx, xls and ods
+input: the `FORMATS` table listed no `headers` in their `load_args`, and
+`filter_args` drops an unlisted option without a word (002/005). Tablib's
+`import_set` has taken `headers=` for all three since before tublub's
+`>=3.2.1` floor (ods import arrived in 3.6.0 with it). The same table row
+also lost `--skip-lines` for ods, whose reader takes `skip_lines=` too. The
+`docs/TODO.md` audit entry asked whether to widen the table or document the
+flag as CSV/TSV-only.
+
+**Decision.** Widen the table: `headers` for xlsx/xls/ods and `skip_lines`
+for ods, so each row lists exactly the tublub options its Tablib reader
+accepts. The manual's per-format scoping follows the table. A test
+(`test_load_args_match_tablib_importer`) checks each spreadsheet row against
+`inspect.signature` of the reader in both directions — nothing dropped,
+nothing forwarded that the reader would reject. csv/tsv are exempt because
+their reader takes `**kwargs`, which says nothing.
+
+**Why.** Documenting the narrower scope was rejected: Tablib supports the
+option, and a header-less spreadsheet is exactly where a user reaches for
+`--no-headers`. The book readers take `headers=` but not `skip_lines=`, so
+`-H` works whole-book on a multi-sheet workbook without 032's probe, while
+`--skip-lines` keeps 032's multi-sheet error on ods exactly as on xlsx and
+xls. The signature test is an attempt-style check that keeps 002's static
+kwargs table from drifting from upstream — not a new capability matrix; 008
+is untouched.
+
+---
+
+### 037. A one-sheet workbook keeps its shape under an option its workbook reader rejects
+*2026-09-30 · Accepted*
+
+**Context.** 032 tells a "not a workbook" `TypeError` from an "option the
+workbook reader does not take" `TypeError` by retrying the load without
+options, and errors when the retry proves the input multi-sheet. Its
+single-sheet clause — "if it yields one sheet or fails, fall back as before:
+the single-sheet fallback loses nothing and applies the options" — was wrong
+about "loses nothing". The fallback returns a bare sheet, not a one-sheet
+workbook, and `_import_any` then titles it after the file stem (028). So
+`tublub -l --skip-lines 1 one.xlsx` printed the bare `1 rows x 2 cols` line
+where the same file without the option lists `[0] people  2 rows x 2 cols`,
+`-s 0 --skip-lines 1` said the input has no sheet structure, and a
+spreadsheet save named the sheet `one` instead of `people`.
+
+**Decision.** In `_load_book`, a retry that yields exactly one sheet reads
+that sheet on its own with the options (`tablib.import_set`, whose xlsx, xls
+and ods readers take `skip_lines`) and returns it inside a one-sheet
+`Databook` — the shape the plain load produces. The title is whatever
+`import_set` sets: the three spreadsheet `import_set`s go through the same
+`import_sheet` as the workbook readers, which names the set after the sheet,
+so nothing is copied from the retry. Two or more sheets still raise 032's
+error; zero sheets or a failed retry still return `None`.
+`_has_several_sheets` becomes `_plain_sheet_count`, the same retry reporting
+how many sheets it saw. This supersedes 032's single-sheet clause only; the
+rest of 032 stands, and 008 is untouched — every step is still an attempt,
+never a table.
+
+**Why.** Load options change what is read, never whether the input has sheet
+structure: 028's rule that observed titles are never touched already says a
+file must list, select and save the same with or without `--skip-lines`. The
+one-sheet read costs nothing new — the path already paid for the retry plus a
+fallback parse, and the option load replaces the fallback parse. It lives in
+`_load_book` rather than `_import_any` so `load_databook_file` and
+`load_databook_stdin` answer "is this a workbook?" the same way whatever
+options are passed. Emulating `skip_lines` on the retry's sheet was rejected
+as in 032: with headers on, the workbook reader has already consumed the
+header row, so dropping rows afterwards is not what the reader does, and
+reimplementing that is the "teach tublub about formats" move the design
+avoids.
+
+---
+
+### 038. The option probe names only rejected options and stops at a ragged first sheet
+*2026-12-22 · Accepted*
+
+**Context.** A review of 036/037 before they shipped found the probe of 032
+and 037 wrong in three ways. (1) 032's error named every load option passed,
+so `-H --skip-lines 1 book.xlsx` said `-H` is unsupported for multi-sheet
+input right after 036 made it work there; `--no-xlsx-optimize` had been
+blamed the same way since 0.8.1. (2) The plain retry can itself fail: an ODS
+sheet with a banner line narrower than its table raises `InvalidDimensions`
+without `--skip-lines`, which neither 032 nor 037 caught, so the option that
+exists to skip such a line ended in a traceback. (3) 037's one-sheet read can
+come back empty (`--skip-lines 99`), and inside a workbook that bypassed the
+"No data was loaded" guard, which asks only a bare sheet: an empty output
+file and exit 0.
+
+**Decision.** (1) Both probe errors name only the options the format's
+`import_book` has no parameter for, read from its signature. (2) When the
+plain retry raises `InvalidDimensions`, the sheets Tablib had already added
+to the book plus the failing one are counted: two or more is 032's
+multi-sheet error. If the *first* sheet failed, nothing is known about what
+follows, and `_load_book` raises a `TublubError` ("--skip-lines can not be
+applied: the first sheet has rows of unequal width, so the input can not be
+checked for further sheets") with the remedy on its own line. (3) An option
+read that leaves the one sheet empty returns `None`, so the fallback and its
+existing guard report "No data was loaded" as before 037. This refines 032's
+error wording and 037's "a failed retry still returns `None`" clause; the
+rest of both stands.
+
+**Why.** (2) is the contested one. Reading the first sheet with the options
+anyway makes the common one-sheet banner file work, but Tablib's ODS
+`import_set` walks *every* table into one set, so on a multi-sheet file it
+silently folds the sheets together under the last sheet's headers — the
+silent loss 032 exists to prevent, and worse than the traceback it replaces.
+Counting the tables with odfpy directly would settle it, and was rejected as
+the format-specific knowledge 008, 032 and 037 all decline. So the banner
+case stays unsupported on ODS until Tablib's `import_book` forwards
+`skip_lines` (`docs/TODO.md`), and says so cleanly. The signature check in
+(1) is not a capability table: it asks the installed reader, as the
+`load_args` test of 036 does. (3) costs one extra parse, on an error path.

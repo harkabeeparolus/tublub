@@ -27,11 +27,6 @@ because nothing else records them:
 - `--list-sheets -t json` machine-readable listing — would lift the
   `--list-sheets`/`-t` mutual exclusion; don't foreclose it, don't build it
   yet.
-- `--skip-lines` on a *single-sheet* workbook still loses the sheet
-  structure to the option fallback (decision 032 stops the multi-sheet data
-  loss only): `-l` prints the bare `rows x cols` line and `-s 0` says the
-  input has no sheet structure. No data loss — the one sheet is read and the
-  option applied — but the listing shape lies about the input.
 
 ---
 
@@ -96,8 +91,9 @@ by the book round-trip plus existing binary-path coverage, and the doc claims
 are specifically multi-sheet), cli-level and single-sheet `--no-xlsx-optimize`
 variants (parse level already covered; no additional failure mode), and a
 dedicated exit-0 test (`rc == 0` is asserted throughout). A `--dialect` *load*
-test turned out impossible — writing it revealed the flag is inert on load
-(now a quirks entry below) — so save-side coverage is all there is.
+test turned out impossible at the time — writing it revealed the flag was
+inert on load, fixed since with decision 035 — so only the save side was
+covered then.
 
 ## Small behavior and docs quirks
 
@@ -106,22 +102,32 @@ test turned out impossible — writing it revealed the flag is inert on load
   rule for range endpoints. Any tightening must keep `-s -1` erroring as
   index -1 (the guarantee 030 leans on), and `name:` already rescues titles
   shaped like these.
-- `-H/--no-headers` is silently dropped for xlsx/xls/ods input even though
-  tablib's `import_set` accepts `headers=` there. The manual scopes the
-  flag to CSV/TSV, so this is a capability question (widen `load_args`?)
-  rather than a doc bug — but the silent drop is invisible to users.
-- The manual's SHEET SELECTION text says indexed lines are selectable "by
-  index or by title"; empty-titled sheets (reachable by index only) and
-  duplicate titles (an ambiguity error) are undocumented exceptions.
 - `CHANGELOG.md` declares Keep a Changelog but defines no link references,
   so every `[X.Y.Z]` heading renders as literal brackets.
-- `--dialect` is silently inert on csv *load* (found 2026-09-01 while closing
-  the test gaps): tablib's `import_set` calls
-  `kwargs.setdefault("delimiter", ",")` before `csv.reader(in_stream,
-  **kwargs)`, and an explicit `delimiter=` keyword overrides the dialect's
-  delimiter — so `--dialect excel-tab` still parses commas, and the only
-  other read-relevant stdlib dialect difference (`unix`'s QUOTE_ALL) affects
-  writing only. Save is unaffected (`unix` quoting demonstrably comes
-  through). Fixing means either passing the dialect's delimiter explicitly,
-  scoping `dialect` to `save_args` only, or an upstream tablib fix; the
-  manual currently says "input/output dialect".
+- **Upstream the csv `--dialect` fix to tablib.** Decision 035 works around
+  tablib's csv `import_set`/`export_stream_set` running
+  `kwargs.setdefault("delimiter", ",")` before `csv.reader`/`csv.writer`,
+  which lets the default beat any `dialect=` kwarg. The clean upstream fix is
+  to skip that default when a dialect is given (or drop it: the csv module
+  defaults to a comma anyway, and tsv could pass its tab as `delimiter=`).
+  Worth an issue or PR against tablib; tublub's explicit delimiter stays
+  correct and harmless whether or not it lands, so nothing here depends on it.
+- **Upstream `skip_lines` on the workbook readers.** Tablib's `import_book`
+  for xlsx, xls and ods takes `headers=` but not `skip_lines=`, while every
+  per-sheet `import_sheet` already accepts it — `import_book` just never
+  forwards it. If it did, `--skip-lines` would work whole-book like `-H`
+  and the probe path of decisions 032/037 would go dead — including 038's
+  refusal of an ODS file whose first sheet has a banner line narrower than
+  the table, the one `--skip-lines` use that still does not work.
+- **Tablib's ODS reader ignores `number-rows-repeated`** (found in the
+  2026-12-22 review, reproduced on tablib 3.10.0). `import_sheet` counts
+  `table-row` elements, and consecutive identical rows are stored once with
+  a repeat count. So `--skip-lines 2` over two identical banner rows skips
+  three lines and promotes a data row to the header, and — with no option at
+  all — three identical data rows load as one. Not fixable in tublub without
+  reimplementing the reader; needs an upstream issue.
+- **A ragged ODS sheet without load options is still a traceback.** Plain
+  `tublub banner.ods` (rows of unequal width) dies with Tablib's
+  `InvalidDimensions`; 038 only converts it on the option-probe path. A
+  clean message at the load boundary would cover this and a `--skip-lines`
+  count too small to clear the banner.

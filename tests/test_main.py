@@ -1,7 +1,9 @@
 """Tests for tublub.main."""
 
 import argparse
+import csv
 import errno
+import inspect
 import io
 import json
 import os
@@ -11,9 +13,15 @@ from pathlib import Path
 
 import pytest
 import tablib
+import tablib.formats
+from odf.opendocument import OpenDocumentSpreadsheet
+from odf.table import Table, TableCell, TableRow
+from odf.text import P
 
 from tublub import __version__
 from tublub.main import (
+    _LOAD_FLAGS,
+    FORMATS,
     XLSX_TITLE_LIMIT,
     MultiSheetUnsupportedError,
     TublubError,
@@ -150,6 +158,13 @@ def test_save_extra_args():
     assert result == {"tablefmt": "fancy_grid"}
 
 
+@pytest.mark.parametrize("dialect", [csv.excel_tab, csv.excel_tab()])
+def test_dialect_object_supplies_its_delimiter(dialect):
+    """A library caller may pass what csv.reader takes: a Dialect, not a name."""
+    result = filter_args("save", {"dialect": dialect}, "csv")
+    assert result == {"dialect": dialect, "delimiter": "\t"}
+
+
 # --- get_formats ---
 
 
@@ -236,6 +251,19 @@ def test_load_csv_with_quotechar(tmp_path):
     ds = load_dataset_file(p, extra_args={"quotechar": "'"})
     assert len(ds) == 1
     assert ds[0] == ("Alice", "x, y")
+
+
+def test_load_csv_with_dialect(sample_tsv, capsys):
+    """The dialect's delimiter must reach the reader, not just its name.
+
+    A .tsv file read as csv under excel-tab keeps the extension/content
+    mismatch warning quiet, and a JSON output keeps the save phase out of
+    the picture.
+    """
+    rc = cli(["-f", "csv", "--dialect", "excel-tab", "-t", "json", str(sample_tsv)])
+    assert rc == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert rows[0] == {"name": "Alice", "age": "30", "city": "Stockholm"}
 
 
 def test_load_csv_no_extension(tmp_path):
@@ -382,6 +410,13 @@ def test_csv_save_options_reach_the_writer(sample_json, capsys):
     rc = cli(["--dialect", "unix", "-d", ";", "-q", "'", "-t", "csv", str(sample_json)])
     assert rc == 0
     assert capsys.readouterr().out.splitlines()[0] == "'name';'age';'city'"
+
+
+def test_csv_save_dialect_delimiter_reaches_the_writer(sample_json, capsys):
+    """excel-tab is the one stdlib dialect whose delimiter is not a comma."""
+    rc = cli(["--dialect", "excel-tab", "-t", "csv", str(sample_json)])
+    assert rc == 0
+    assert capsys.readouterr().out.splitlines()[0] == "name\tage\tcity"
 
 
 # --- parse_command_line ---
@@ -1034,10 +1069,75 @@ def test_skip_lines_multi_sheet_stdin_errors(multi_sheet_xlsx):
         try_load_stdin(extra_args={"skip_lines": 1}, stdin=stdin)
 
 
-def test_skip_lines_single_sheet_still_loads(one_sheet_xlsx):
-    loaded = try_load_file(one_sheet_xlsx, extra_args={"skip_lines": 1})
-    assert isinstance(loaded, tablib.Dataset)
-    assert len(loaded) == 1
+@pytest.mark.parametrize("fmt", ["xlsx", "xls", "ods"])
+def test_skip_lines_single_sheet_keeps_structure(tmp_path, fmt):
+    """A one-sheet workbook read with --skip-lines is still a titled one-sheet book."""
+    people = tablib.Dataset(headers=["name", "age"], title="people")
+    people.append(["Alice", 30])
+    people.append(["Bob", 25])
+    p = tmp_path / f"single.{fmt}"
+    p.write_bytes(people.export(fmt))
+    loaded = try_load_file(p, extra_args={"skip_lines": 1})
+    assert isinstance(loaded, tablib.Databook)
+    assert loaded.size == 1
+    assert loaded.sheets()[0].title == "people"
+    assert len(loaded.sheets()[0]) == 1
+
+
+def test_multi_sheet_error_names_only_the_rejected_option(multi_sheet_xlsx):
+    """-H and --no-xlsx-optimize work whole-book, so only --skip-lines is blamed."""
+    extra_args = {"skip_lines": 1, "headers": False, "read_only": False}
+    with pytest.raises(TublubError) as excinfo:
+        try_load_file(multi_sheet_xlsx, extra_args=extra_args)
+    assert str(excinfo.value).startswith("--skip-lines is not supported")
+    assert "-H" not in str(excinfo.value)
+    assert "--no-xlsx-optimize" not in str(excinfo.value)
+
+
+def test_skip_lines_past_the_end_reports_no_data(one_sheet_xlsx, tmp_path):
+    """Skipping every row is an empty load, not an empty output file."""
+    out = tmp_path / "out.csv"
+    with pytest.raises(SystemExit) as excinfo:
+        cli(["--skip-lines", "99", str(one_sheet_xlsx), str(out)])
+    assert "No data was loaded" in str(excinfo.value)
+    assert not out.exists()
+
+
+def _write_ods(path, sheets):
+    """Write an ODS file from {title: rows}; unlike Tablib, rows may be ragged."""
+    doc = OpenDocumentSpreadsheet()
+    for title, rows in sheets.items():
+        table = Table(name=title)
+        for row in rows:
+            table_row = TableRow()
+            for value in row:
+                cell = TableCell(valuetype="string")
+                cell.addElement(P(text=value))
+                table_row.addElement(cell)
+            table.addElement(table_row)
+        doc.spreadsheet.addElement(table)
+    doc.save(str(path))
+
+
+_BANNER_SHEET = [["Report 2026"], ["name", "age"], ["Alice", "30"], ["Bob", "25"]]
+
+
+def test_skip_lines_ods_banner_on_first_sheet_is_a_clean_error(tmp_path):
+    """A ragged first sheet hides whether more follow, so nothing is guessed."""
+    p = tmp_path / "banner.ods"
+    _write_ods(p, {"people": _BANNER_SHEET})
+    with pytest.raises(SystemExit) as excinfo:
+        cli(["--skip-lines", "1", "-t", "json", str(p)])
+    assert "--skip-lines can not be applied" in str(excinfo.value)
+    assert "unequal width" in str(excinfo.value)
+
+
+def test_skip_lines_ods_banner_on_a_later_sheet_errors(tmp_path):
+    """A sheet read before the ragged one proves the input multi-sheet."""
+    p = tmp_path / "book.ods"
+    _write_ods(p, {"cities": [["city"], ["Stockholm"]], "people": _BANNER_SHEET})
+    with pytest.raises(TublubError, match="--skip-lines is not supported"):
+        try_load_file(p, extra_args={"skip_lines": 1})
 
 
 def test_no_xlsx_optimize_multi_sheet_still_loads(multi_sheet_xlsx):
@@ -1068,6 +1168,44 @@ def test_cli_sheet_selection_with_skip_lines_exits(multi_sheet_xlsx):
     with pytest.raises(SystemExit) as excinfo:
         cli(["-s", "1", "--skip-lines", "1", str(multi_sheet_xlsx)])
     assert "--skip-lines" in str(excinfo.value)
+
+
+# --- load options on spreadsheet input ---
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "xls", "ods"])
+def test_no_headers_spreadsheet_input(tmp_path, fmt, capsys):
+    """-H reaches the spreadsheet readers, not only the csv/tsv ones."""
+    data = tablib.Dataset()
+    data.append(["Alice", 30])
+    data.append(["Bob", 25])
+    p = tmp_path / f"data.{fmt}"
+    p.write_bytes(data.export(fmt))
+    assert cli(["-H", "-t", "json", str(p)]) == 0
+    assert json.loads(capsys.readouterr().out) == [["Alice", 30], ["Bob", 25]]
+
+
+def test_no_headers_multi_sheet_keeps_every_sheet(multi_sheet_xlsx):
+    """The book readers take headers=, so -H needs no single-sheet fallback."""
+    loaded = try_load_file(multi_sheet_xlsx, extra_args={"headers": False})
+    assert isinstance(loaded, tablib.Databook)
+    assert loaded.size == 2
+    for sheet in loaded.sheets():
+        assert sheet.headers is None
+        assert len(sheet) == 3
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "xls", "ods"])
+def test_load_args_match_tablib_importer(fmt):
+    """The load_args table must track the reader's signature, both ways.
+
+    filter_args drops unknown options silently, so a missing entry is
+    invisible to users. csv/tsv are not checked: their import_set takes
+    **kwargs, so the signature says nothing.
+    """
+    reader = tablib.formats.registry.get_format(fmt).import_set
+    accepted = inspect.signature(reader).parameters
+    assert FORMATS[fmt].load_args == {k for k in _LOAD_FLAGS if k in accepted}
 
 
 # --- parse_command_line: multi-input mode ---
@@ -1256,6 +1394,14 @@ def test_one_sheet_xlsx_keeps_index(one_sheet_xlsx, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert out == "[0] people  2 rows x 2 cols\n"
+
+
+def test_one_sheet_xlsx_keeps_index_with_skip_lines(one_sheet_xlsx, capsys):
+    """A load option the workbook reader rejects must not hide the sheet."""
+    rc = cli(["--list-sheets", "--skip-lines", "1", str(one_sheet_xlsx)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert out == "[0] people  1 rows x 2 cols\n"
 
 
 def test_csv_falls_back_to_dataset(sample_csv, capsys):
@@ -1627,6 +1773,13 @@ def test_one_sheet_workbook_selectable_by_title(one_sheet_xlsx, capsys):
     rc = cli(["-s", "people", str(one_sheet_xlsx)])
     assert rc == 0
     assert "Alice" in capsys.readouterr().out
+
+
+def test_one_sheet_workbook_selectable_with_skip_lines(one_sheet_xlsx, capsys):
+    """-s 0 reaches the sheet; -H rides along so both options reach the reader."""
+    rc = cli(["-s", "0", "-H", "--skip-lines", "1", "-t", "json", str(one_sheet_xlsx)])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out) == [["Alice", 30], ["Bob", 25]]
 
 
 # ranges
